@@ -163,11 +163,18 @@ bool Swapchain::AcquireNextImage() {
     case VK_SUCCESS:
         break;
     case VK_SUBOPTIMAL_KHR:
+        // G57/PanVK: WSI may report SUBOPTIMAL on every acquire (e.g.
+        // preTransform mismatch). The image is valid and the semaphore is
+        // signaled, so present it; NeedsRecreation() recreates next frame.
+        // Returning true here loops forever recreating without presenting.
+        if (!is_suboptimal) {
+            LOG_INFO(Render_Vulkan, "Acquire suboptimal, presenting anyway");
+        }
         is_suboptimal = true;
         break;
     case VK_ERROR_OUT_OF_DATE_KHR:
         is_outdated = true;
-        break;
+        return true;
     case VK_ERROR_SURFACE_LOST_KHR:
         vk::Check(result);
         break;
@@ -208,7 +215,7 @@ bool Swapchain::AcquireNextImage() {
 
     resource_ticks[image_index] = scheduler.CurrentTick();
 
-    return is_suboptimal || is_outdated;
+    return is_outdated;
 }
 
 void Swapchain::Present(VkSemaphore render_semaphore) {
@@ -338,6 +345,13 @@ void Swapchain::CreateSwapchain(const VkSurfaceCapabilitiesKHR& capabilities) {
 
     images = swapchain.GetImages();
     image_count = static_cast<u32>(images.size());
+    LOG_INFO(Render_Vulkan,
+             "Swapchain created: format={} extent={}x{} presentMode={} alpha={:#x} "
+             "preTransform={:#x} images={}",
+             static_cast<int>(swapchain_ci.imageFormat), extent.width, extent.height,
+             static_cast<int>(swapchain_ci.presentMode),
+             static_cast<unsigned>(swapchain_ci.compositeAlpha),
+             static_cast<unsigned>(swapchain_ci.preTransform), image_count);
 #ifdef ANDROID
     // Android is already ordered the same as Switch.
     image_view_format = VK_FORMAT_R8G8B8A8_UNORM;
@@ -356,6 +370,9 @@ void Swapchain::CreateSemaphores() {
 }
 
 void Swapchain::Destroy() {
+    if (swapchain) {
+        device.GetLogical().WaitIdle();
+    }
     frame_index = 0;
     present_semaphores.clear();
     render_semaphores.clear();

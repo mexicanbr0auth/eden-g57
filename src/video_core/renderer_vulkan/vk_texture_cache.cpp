@@ -2016,7 +2016,12 @@ bool Image::ScaleUp(bool ignore) {
         aspect_mask = ImageAspectMask(info.format);
     }
     if (NeedsScaleHelper()) {
-        return BlitScaleHelper(true);
+        if (!BlitScaleHelper(true)) {
+            flags &= ~ImageFlagBits::Rescaled;
+            current_image = &Image::original_image;
+            return false;
+        }
+        return true;
     } else {
         BlitScale(*scheduler, *original_image, *scaled_image, info, aspect_mask, resolution);
     }
@@ -2041,7 +2046,12 @@ bool Image::ScaleDown(bool ignore) {
         aspect_mask = ImageAspectMask(info.format);
     }
     if (NeedsScaleHelper()) {
-        return BlitScaleHelper(false);
+        if (!BlitScaleHelper(false)) {
+            flags |= ImageFlagBits::Rescaled;
+            current_image = &Image::scaled_image;
+            return false;
+        }
+        return true;
     } else {
         BlitScale(*scheduler, *scaled_image, *original_image, info, aspect_mask, resolution, false);
     }
@@ -2090,6 +2100,11 @@ bool Image::BlitScaleHelper(bool scale_up) {
             blit_framebuffer.emplace(*runtime, view_ptr, nullptr, extent, scale_up);
         runtime->blit_image_helper.BlitColor(&*blit_framebuffer, *blit_view,
             dst_region, src_region, operation, BLIT_OPERATION);
+    } else if (aspect_mask == VK_IMAGE_ASPECT_DEPTH_BIT) {
+        if (!blit_framebuffer)
+            blit_framebuffer.emplace(*runtime, nullptr, view_ptr, extent, scale_up);
+        runtime->blit_image_helper.BlitDepth(&*blit_framebuffer, *blit_view, dst_region,
+                                             src_region);
     } else if (aspect_mask == (VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT)) {
         if (!blit_framebuffer)
             blit_framebuffer.emplace(*runtime, nullptr, view_ptr, extent, scale_up);

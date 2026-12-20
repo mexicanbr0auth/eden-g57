@@ -704,7 +704,15 @@ void HostMemory::Map(size_t virtual_offset, size_t host_offset, size_t length,
 void HostMemory::Unmap(size_t virtual_offset, size_t length, bool separate_heap) {
     ASSERT(virtual_offset % PageAlignment == 0);
     ASSERT(length % PageAlignment == 0);
-    ASSERT(virtual_offset + length <= virtual_size);
+    // Guest address space (39-bit) is wider than the fastmem arena (38-bit);
+    // teardown sweeps blocks past the arena end. That memory was never
+    // mapped here, so clamp instead of asserting / unmapping foreign VA.
+    if (virtual_offset >= virtual_size) {
+        return;
+    }
+    if (length > virtual_size - virtual_offset) {
+        length = virtual_size - virtual_offset;
+    }
     if (length == 0 || !virtual_base || !impl) {
         return;
     }

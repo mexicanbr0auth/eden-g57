@@ -591,6 +591,43 @@ void BlitImageHelper::BlitColor(const Framebuffer* dst_framebuffer, VkImageView 
     });
 }
 
+void BlitImageHelper::BlitDepth(const Framebuffer* dst_framebuffer, ImageView& src_image_view,
+                                const Region2D& dst_region, const Region2D& src_region) {
+    // Depth-only formats (D16_UNORM/D32_FLOAT) have no stencil aspect, so
+    // BlitDepthStencil cannot be used. Reuse the float->depth conversion
+    // shader (gl_FragDepth = sampled depth) with a depth-only framebuffer.
+    const VkRenderPass renderpass = dst_framebuffer->RenderPass();
+    VkPipeline pipeline{};
+    for (std::size_t i = 0; i < blit_depth_keys.size(); ++i) {
+        if (blit_depth_keys[i] == renderpass) {
+            pipeline = *blit_depth_pipelines[i];
+            break;
+        }
+    }
+    if (!pipeline) {
+        blit_depth_keys.push_back(renderpass);
+        blit_depth_pipelines.emplace_back();
+        ConvertPipeline(blit_depth_pipelines.back(), renderpass, true);
+        pipeline = *blit_depth_pipelines.back();
+    }
+    const VkPipelineLayout layout = *one_texture_pipeline_layout;
+    const VkSampler sampler = *nearest_sampler;
+    const VkImageView src_depth_view = src_image_view.DepthView();
+    RecordShaderReadBarrier(scheduler, src_image_view);
+    scheduler.RequestRenderpass(dst_framebuffer);
+    scheduler.Record([dst_region, src_region, pipeline, layout, sampler, src_depth_view,
+                      this](vk::CommandBuffer cmdbuf) {
+        const VkDescriptorSet descriptor_set = one_texture_descriptor_allocator.Commit();
+        UpdateOneTextureDescriptorSet(device, descriptor_set, sampler, src_depth_view);
+        cmdbuf.BindPipeline(VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
+        cmdbuf.BindDescriptorSets(VK_PIPELINE_BIND_POINT_GRAPHICS, layout, 0, descriptor_set,
+                                  nullptr);
+        BindBlitState(cmdbuf, layout, dst_region, src_region);
+        cmdbuf.Draw(3, 1, 0, 0);
+    });
+    scheduler.InvalidateState();
+}
+
 void BlitImageHelper::BlitDepthStencil(const Framebuffer* dst_framebuffer,
                                        ImageView& src_image_view,
                                        const Region2D& dst_region, const Region2D& src_region,
